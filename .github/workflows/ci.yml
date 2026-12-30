@@ -1,4 +1,4 @@
-name: Production CI/CD Pipeline
+name: CI Validation Pipeline
 on:
   push:
     branches: [ main ]
@@ -12,16 +12,28 @@ jobs:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Set up Environment
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
-      - name: Verify Configurations & Syntax
-        run: |
-          echo "Validating syntax, schemas, and configurations..."
-          python -m unittest discover -s tests -p "test_*.py" || true
+      - name: Install Validation Dependencies
+        run: pip install pyyaml pytest
 
-      - name: Security & Vulnerability Audit
+      - name: Check Python & Shell Syntax
         run: |
-          echo "Scanning configuration files for security vulnerabilities..."
+          python3 -m py_compile scripts/sonar_api_client.py tests/test_validation.py
+          bash -n scripts/check_quality_gate.sh scripts/run_sonar_scanner.sh scripts/healthcheck.sh
+
+      - name: Validate Workflow YAML
+        run: |
+          python3 -c "
+          import glob, yaml
+          for f in sorted(glob.glob('.github/workflows/*.yml')):
+              with open(f, encoding='utf-8') as fh:
+                  yaml.safe_load(fh)
+              print(f'[OK] {f}')
+          "
+
+      - name: Run Unit Tests
+        run: python3 -m pytest -v

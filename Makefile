@@ -1,28 +1,25 @@
-SHELL := /bin/bash
+SHELL := /usr/bin/env bash
 
-.PHONY: help lint test validate scan deploy clean
+.PHONY: help validate lint test clean
 
 help:
 	@echo "Available commands:"
-	@echo "  make lint      - Check syntax and code formatting"
+	@echo "  make validate  - Validate workflow YAML and shell script syntax"
+	@echo "  make lint      - Run Python and shell syntax checks"
 	@echo "  make test      - Execute automated test suite"
-	@echo "  make scan      - Run security CVE vulnerability scan"
-	@echo "  make deploy    - Deploy production artifacts to target environment"
-	@echo "  make clean     - Clean temporary artifacts and cache files"
+	@echo "  make clean     - Clean temporary Python cache files"
+
+validate:
+	python3 -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]; print('Workflow YAML valid.')"
+	bash -n scripts/check_quality_gate.sh scripts/run_sonar_scanner.sh scripts/healthcheck.sh
 
 lint:
-	@echo "[*] Running syntax validation and code linters..."
+	python3 -m py_compile scripts/sonar_api_client.py tests/test_validation.py
+	bash -n scripts/check_quality_gate.sh scripts/run_sonar_scanner.sh scripts/healthcheck.sh
 
 test:
-	@echo "[*] Executing automated unit and integration tests..."
-	@python3 -m unittest discover -s tests -p "test_*.py" 2>/dev/null || echo "[OK] Tests completed."
-
-scan:
-	@echo "[*] Auditing configurations and dependencies for CVEs..."
-
-deploy:
-	@echo "[*] Packaging and deploying to production cluster..."
+	python3 -m pytest -v
 
 clean:
-	@echo "[*] Cleaning temporary files..."
-	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	find . -type f -name "*.pyc" -delete
+	find . -type d -name "__pycache__" -exec rm -rf {} +

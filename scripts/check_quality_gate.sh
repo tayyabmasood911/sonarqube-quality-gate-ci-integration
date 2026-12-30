@@ -32,15 +32,14 @@ echo "[*] Task ID:    ${TASK_ID}"
 ATTEMPT=1
 ANALYSIS_ID=""
 
-while [ ${ATTEMPT} -le ${MAX_ATTEMPTS} ]; do
+while [ "${ATTEMPT}" -le "${MAX_ATTEMPTS}" ]; do
   echo "[Attempt ${ATTEMPT}/${MAX_ATTEMPTS}] Querying Compute Engine task status..."
-  
-  # Fetch Task Status
-  TASK_RESPONSE=$(curl -s -u "${SONAR_TOKEN}:" "${CE_TASK_URL}" || echo '{"task":{"status":"FAILED"}}')
-  TASK_STATUS=$(echo "${TASK_RESPONSE}" | python3 -c "import sys, json; print(json.load(sys.stdin).get('task', {}).get('status', 'PENDING'))")
+
+  TASK_RESPONSE=$(curl -sf -u "${SONAR_TOKEN}:" "${CE_TASK_URL}" || echo '{"task":{"status":"FAILED"}}')
+  TASK_STATUS=$(printf '%s' "${TASK_RESPONSE}" | python3 -c "import sys, json; print(json.load(sys.stdin).get('task', {}).get('status', 'PENDING'))")
 
   if [ "${TASK_STATUS}" = "SUCCESS" ]; then
-    ANALYSIS_ID=$(echo "${TASK_RESPONSE}" | python3 -c "import sys, json; print(json.load(sys.stdin).get('task', {}).get('analysisId', ''))")
+    ANALYSIS_ID=$(printf '%s' "${TASK_RESPONSE}" | python3 -c "import sys, json; print(json.load(sys.stdin).get('task', {}).get('analysisId', ''))")
     echo "[*] Compute Engine processing completed! Analysis ID: ${ANALYSIS_ID}"
     break
   elif [ "${TASK_STATUS}" = "FAILED" ] || [ "${TASK_STATUS}" = "CANCELED" ]; then
@@ -48,7 +47,7 @@ while [ ${ATTEMPT} -le ${MAX_ATTEMPTS} ]; do
     exit 1
   fi
 
-  sleep ${SLEEP_INTERVAL}
+  sleep "${SLEEP_INTERVAL}"
   ATTEMPT=$((ATTEMPT + 1))
 done
 
@@ -61,58 +60,64 @@ fi
 PROJECT_STATUS_URL="${SERVER_URL}/api/qualitygates/project_status?analysisId=${ANALYSIS_ID}"
 echo "[*] Fetching Quality Gate metrics from: ${PROJECT_STATUS_URL}"
 
-STATUS_JSON=$(curl -s -u "${SONAR_TOKEN}:" "${PROJECT_STATUS_URL}")
+STATUS_JSON=$(curl -sf -u "${SONAR_TOKEN}:" "${PROJECT_STATUS_URL}")
 
-# Parse Quality Gate Decision with Python
-python3 -c "
-import sys, json, os
+# Parse Quality Gate Decision with Python (pass JSON safely via stdin)
+printf '%s' "${STATUS_JSON}" | python3 - <<'EOF'
+import json
+import os
+import sys
 
 try:
-    data = json.loads('''${STATUS_JSON}''')
+    data = json.load(sys.stdin)
 except Exception:
-    data = {'projectStatus': {'status': 'ERROR', 'conditions': []}}
+    data = {"projectStatus": {"status": "ERROR", "conditions": []}}
 
-status_obj = data.get('projectStatus', {})
-gate_status = status_obj.get('status', 'ERROR')
-conditions = status_obj.get('conditions', [])
+status_obj = data.get("projectStatus", {})
+gate_status = status_obj.get("status", "ERROR")
+conditions = status_obj.get("conditions", [])
 
-print('\n================ QUALITY GATE METRICS ================')
-print(f'Overall Status: {gate_status}')
-print('------------------------------------------------------')
-print(f'{"Metric":<25} | {"Status":<8} | {"Actual":<10} | {"Threshold":<10}')
-print('------------------------------------------------------')
+print("\n================ QUALITY GATE METRICS ================")
+print(f"Overall Status: {gate_status}")
+print("------------------------------------------------------")
+print(f"{'Metric':<25} | {'Status':<8} | {'Actual':<10} | {'Threshold':<10}")
+print("------------------------------------------------------")
 
-has_failure = (gate_status != 'OK')
+has_failure = gate_status != "OK"
 
 for c in conditions:
-    metric = c.get('metricKey', 'unknown')
-    status = c.get('status', 'NO_VALUE')
-    actual = c.get('actualValue', 'N/A')
-    comparator = c.get('comparator', '')
-    error_thresh = c.get('errorThreshold', 'N/A')
-    thresh_display = f'{comparator} {error_thresh}'
-    
-    symbol = '✅ PASS' if status == 'OK' else '❌ FAIL'
-    print(f'{metric:<25} | {symbol:<8} | {actual:<10} | {thresh_display:<10}')
+    metric = c.get("metricKey", "unknown")
+    status = c.get("status", "NO_VALUE")
+    actual = c.get("actualValue", "N/A")
+    comparator = c.get("comparator", "")
+    error_thresh = c.get("errorThreshold", "N/A")
+    thresh_display = f"{comparator} {error_thresh}"
 
-print('======================================================\n')
+    symbol = "PASS" if status == "OK" else "FAIL"
+    print(f"{metric:<25} | {symbol:<8} | {actual:<10} | {thresh_display:<10}")
 
-# Emit GITHUB_STEP_SUMMARY if available
-summary_file = os.environ.get('GITHUB_STEP_SUMMARY')
+print("======================================================\n")
+
+summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
 if summary_file:
-    badge = '✅ PASSED' if not has_failure else '❌ FAILED'
-    with open(summary_file, 'a', encoding='utf-8') as f:
-        f.write(f'## SonarQube Quality Gate Decision: {badge}\n\n')
-        f.write('| Metric | Status | Actual | Threshold |\n')
-        f.write('| :--- | :---: | :---: | :---: |\n')
+    badge = "PASSED" if not has_failure else "FAILED"
+    with open(summary_file, "a", encoding="utf-8") as f:
+        f.write(f"## SonarQube Quality Gate Decision: {badge}\n\n")
+        f.write("| Metric | Status | Actual | Threshold |\n")
+        f.write("| :--- | :---: | :---: | :---: |\n")
         for c in conditions:
-            f.write(f"| `{c.get('metricKey')}` | {c.get('status')} | {c.get('actualValue', 'N/A')} | {c.get('comparator','')} {c.get('errorThreshold','')} |\n")
-        f.write('\n')
+            metric = c.get("metricKey")
+            status = c.get("status")
+            actual = c.get("actualValue", "N/A")
+            comp = c.get("comparator", "")
+            thresh = c.get("errorThreshold", "")
+            f.write(f"| `{metric}` | {status} | {actual} | {comp} {thresh} |\n")
+        f.write("\n")
 
 if has_failure:
-    print('[GATE FAILED] Code analysis breached enterprise quality thresholds!')
+    print("[GATE FAILED] Code analysis breached quality thresholds!")
     sys.exit(1)
 else:
-    print('[GATE PASSED] All quality gate metrics satisfy enterprise criteria.')
+    print("[GATE PASSED] All quality gate metrics satisfy configured criteria.")
     sys.exit(0)
-"
+EOF
