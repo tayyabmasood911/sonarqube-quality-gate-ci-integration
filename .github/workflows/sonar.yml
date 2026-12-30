@@ -1,12 +1,27 @@
 name: SonarQube Gate
-on: [push, pull_request]
+# Runs on manual dispatch only until SONAR_TOKEN and SONAR_HOST_URL
+# repository secrets are configured in GitHub Settings -> Secrets and variables -> Actions.
+on:
+  workflow_dispatch:
+
 jobs:
   sonar:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify SonarQube Secrets
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          if [ -z "${SONAR_TOKEN}" ] || [ -z "${SONAR_HOST_URL}" ]; then
+            echo "ERROR: SONAR_TOKEN and SONAR_HOST_URL secrets must be configured." >&2
+            exit 1
+          fi
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@master
+        uses: SonarSource/sonarqube-scan-action@v4
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
